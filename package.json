@@ -1,0 +1,18 @@
+{
+    "name": "jspl-core",
+    "author": "",
+    "license": "ISC",
+    "keywords": [],
+    "main": "index.js",
+    "scripts": {
+        "prepare": "husky"
+    },
+    "devDependencies": {
+        "@antfu/eslint-config": "^4.16.2",
+        "eslint": "^9.31.0",
+        "husky": "^9.1.7"
+    },
+    "lint-staged": {
+        "*": "eslint --fix"
+    }
+}
