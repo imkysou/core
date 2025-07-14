@@ -30,6 +30,29 @@ class Auth {
     }
 
     /**
+     * 刷新微软访问令牌
+     * @param {string} RefreshToken 微软刷新令牌
+     */
+    RefreshMSAccessInfo(RefreshToken) {
+        const body = {
+            client_id: '00000000402b5328',
+            refresh_token: RefreshToken,
+            grant_type: 'refresh_token',
+            redirect_uri: 'https://login.live.com/oauth20_desktop.srf',
+            scope: 'service::user.auth.xboxlive.com::MBI_SSL',
+        };
+        const search = new URLSearchParams();
+        Object.keys(body).forEach((key) => {
+            search.append(key, body[key]);
+        });
+        return axios.post(
+            this._MSAuthenticate,
+            search,
+            { validateStatus: () => { return true; } },
+        );
+    }
+
+    /**
      * 获取XBox访问令牌
      * @param {string} MSAccessToken 从MSAccessInfo()中获取到的AccessToken
      */
