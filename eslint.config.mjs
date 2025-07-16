@@ -9,4 +9,7 @@ export default antfu({
             'style/brace-style': ['error', '1tbs', { allowSingleLine: true }],
         },
     },
+    rules: {
+        'no-template-curly-in-string': 'off',
+    },
 });
