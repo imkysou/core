@@ -1,8 +1,10 @@
 import axios from 'axios';
+import Downloader from '../utils/downloader.mjs';
 import FabricInstaller from './fabric_installer.mjs';
 
 class QuiltInstaller {
-    constructor(gameJson, mirror = true) {
+    constructor(rootDir, gameJson, mirror = true) {
+        this._rootDir = rootDir;
         this._json = JSON.parse(gameJson);
         // 因为bangbang93的quilt源维护且quilt官方源速度较快,可以不使用bangbang93的quilt源
         // 此处定义_useMirror用于确定下载fabric包时是否采用国内源
@@ -79,6 +81,29 @@ class QuiltInstaller {
         return new Promise((resolve) => {
             resolve(this._quiltMaven + path); // 立即返回一个promise,保持所有情况下返回数据类型的一致性
         });
+    }
+
+    /**
+     * 下载支持库到本地
+     * @param {object} loaderConfigs 加载器配置文件（无需事先设置mirror源）
+     * @param {function(i, msg, state)} callback 第一项为数量，第二项为数据（成功为文件地址失败为错误信息），第三项为布尔状态
+     */
+    downloadLibraries(loaderConfigs, callback = () => { }) {
+        for (let i = 0; i < loaderConfigs.libraries.length; i++) {
+            const [groupID, artifactID, version, classifier] = loaderConfigs.libraries[i].name.split(':');
+            this.getLibraryDownloadURL(loaderConfigs.libraries[i].name).then((downloadUrl) => {
+                const downloader = new Downloader(downloadUrl, 3, `${this._rootDir}\\libraries\\${groupID.split('.').join('\\')}\\${artifactID}\\${version}\\${artifactID}-${version}${typeof classifier === 'string' ? `-${classifier}` : ''}.jar`, {
+                    maxRetries: 3,
+                });
+                downloader.download().then((filePath) => {
+                    callback(i, filePath, true);
+                }).catch((error) => {
+                    callback(i, error, false);
+                });
+            }).catch((error) => {
+                callback(i, error, false);
+            });
+        }
     }
 }
 

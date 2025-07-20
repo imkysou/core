@@ -1,7 +1,9 @@
 import axios from 'axios';
+import Downloader from '../utils/downloader.mjs';
 
 class FabricInstaller {
-    constructor(gameJson, mirror = true) {
+    constructor(rootDir, gameJson, mirror = true) {
+        this._rootDir = rootDir;
         this._json = JSON.parse(gameJson);
         this._useMirror = mirror;
         // 官方maven源,若不使用maven则从此下载maven
@@ -95,6 +97,29 @@ class FabricInstaller {
                 resolve(this._fabricMaven + path);
             }
         });
+    }
+
+    /**
+     * 下载支持库到本地
+     * @param {object} loaderConfigs 加载器配置文件（无需事先设置mirror源）
+     * @param {function(i, msg, state)} callback 第一项为数量，第二项为数据（成功为文件地址失败为错误信息），第三项为布尔状态
+     */
+    downloadLibraries(loaderConfigs, callback = () => { }) {
+        for (let i = 0; i < loaderConfigs.libraries.length; i++) {
+            const [groupID, artifactID, version, classifier] = loaderConfigs.libraries[i].name.split(':');
+            this.getLibraryDownloadURL(loaderConfigs.libraries[i].name).then((downloadUrl) => {
+                const downloader = new Downloader(downloadUrl, 3, `${this._rootDir}\\libraries\\${groupID.split('.').join('\\')}\\${artifactID}\\${version}\\${artifactID}-${version}${typeof classifier === 'string' ? `-${classifier}` : ''}.jar`, {
+                    maxRetries: 3,
+                });
+                downloader.download().then((filePath) => {
+                    callback(i, filePath, true);
+                }).catch((error) => {
+                    callback(i, error, false);
+                });
+            }).catch((error) => {
+                callback(i, error, false);
+            });
+        }
     }
 }
 
