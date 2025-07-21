@@ -16,7 +16,11 @@
         "*.{js,ts,mjs,mts}": "eslint --fix"
     },
     "dependencies": {
+        "adm-zip": "^0.5.16",
         "axios": "^1.10.0",
-        "form-data": "^4.0.3"
+        "download": "^8.0.0",
+        "execa": "^9.6.0",
+        "form-data": "^4.0.3",
+        "lzma-native": "^8.0.6"
     }
 }
