@@ -209,7 +209,7 @@ class ForgeInstaller {
                 if (err)
                     return reject(new Error('Cannot find lazm-client.'));
                 // 先创建文件夹，防止报错
-                fs.mkdir(path.dirname(path.dirname(lazmTo)), { recursive: true }, (err) => {
+                fs.mkdir(path.dirname(lazmTo), { recursive: true }, (err) => {
                     if (err)
                         return reject(err);
                     // 解压lzma文件
