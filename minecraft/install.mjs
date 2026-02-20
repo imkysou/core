@@ -20,8 +20,30 @@ class Install {
      */
     _getLibraryPath(name, gap = '/') {
         const [groupID, artifactID, version, classifier] = name.split(':');
-        const path = `/${groupID.split('.').join('/')}/${artifactID}/${version}/${artifactID}-${version}${typeof classifier === 'undefined' ? '' : classifier}.jar`;
-        return path.split('/').join(gap);
+        const classifierPart = classifier ? `-${classifier}` : '';
+        const pathStr = `/${groupID.split('.').join('/')}/${artifactID}/${version}/${artifactID}-${version}${classifierPart}.jar`;
+        return pathStr.split('/').join(gap);
+    }
+
+    _getLibraryUrl(libraryPath) {
+        if (!this._useMirror) {
+            return Promise.resolve(`${this._maven}/${libraryPath}`);
+        }
+
+        return axios.head(`${this._mirrorMaven}/${libraryPath}`, { validateStatus: () => true })
+            .then((res) => {
+                if (res.status >= 200 && res.status < 404) {
+                    return `${this._mirrorMaven}/${libraryPath}`;
+                }
+                return `${this._maven}/${libraryPath}`;
+            })
+            .catch(() => `${this._maven}/${libraryPath}`);
+    }
+
+    _downloadLibrary(url, realPath, index, total, callback) {
+        download(url, path.dirname(realPath), { filename: path.basename(realPath) })
+            .then(() => callback(true, index, total))
+            .catch(err => callback(false, index, total, err));
     }
 
     /**
@@ -30,35 +52,13 @@ class Install {
      * @param {function(boolean, i, length, err?)} callback
      */
     downloadLibraries(libraries, callback) {
-        for (let i = 0; i < libraries.length; i++) {
-            const libraryPath = this._getLibraryPath(libraries[i].name);
-            const realPath = `${this._rootDir}\\libraries\\${this._getLibraryPath(libraries[i].name, '\\')}`;
-            if (this._useMirror) {
-                let url = `${this._mirrorMaven}/${libraryPath}`;
-                axios.head(url, {
-                    validateStatus: () => { return true; },
-                }).then((res) => {
-                    if (res.status >= 200 && res.status < 404) {
-                        url = `${this._mirrorMaven}/${libraryPath}`;
-                    } else {
-                        url = `${this._maven}/${libraryPath}`;
-                    }
+        libraries.forEach((library, index) => {
+            const libraryPath = this._getLibraryPath(library.name);
+            const realPath = `${this._rootDir}\\libraries\\${this._getLibraryPath(library.name, '\\')}`;
 
-                    // bmclapi部分情况下发现不支持多线程,采用并发单线程下载
-                    download(url, path.dirname(realPath), { filename: path.basename(realPath) }).then(() => {
-                        callback(true, i, libraries.length);
-                    }).catch((err) => {
-                        callback(false, i, libraries.length, err);
-                    });
-                });
-            } else {
-                download(`${this._maven}/${libraryPath}`, path.dirname(realPath), { filename: path.basename(realPath) }).then(() => {
-                    callback(true, i, libraries.length);
-                }).catch((err) => {
-                    callback(false, i, libraries.length, err);
-                });
-            }
-        }
+            this._getLibraryUrl(libraryPath)
+                .then(url => this._downloadLibrary(url, realPath, index, libraries.length, callback));
+        });
     }
 }
 

@@ -26,7 +26,7 @@ class LegacyForgeInstaller {
     getForgeVersionList(gameVersion) {
         // 由于官方源只能硬解ad，此处无论是国内国外都使用bangbang93获取forge列表
         return axios.get(this._forgeList + gameVersion, {
-            validateStatus: () => { return true; },
+            validateStatus: () => true,
         });
     }
 
@@ -36,15 +36,18 @@ class LegacyForgeInstaller {
      * @param {*} gameVersion 游戏版本
      */
     downloadForgeAndUnzip(forgeVersion, gameVersion) {
-        const requestPath = this._useMirror ? `https://maven.minecraftforge.net/net/minecraftforge/forge/${gameVersion}-${forgeVersion}/forge-${gameVersion}-${forgeVersion}-installer.jar` : `${this._mirrorForgeDownload}?mcversion=${gameVersion}&version=${forgeVersion}&category=installer&format=jar`;
-        download(requestPath, `${this._rootDir}\\ltmp\\minecraftforge\\${forgeVersion}`, { filename: 'installer.jar' }).then(() => {
-            const filePath = `${this._rootDir}\\ltmp\\minecraftforge\\${forgeVersion}\\installer.jar`;
-            // 解压forge安装包
-            const zip = new AdmZip(filePath);
-            zip.extractAllTo(`${this._rootDir}\\ltmp\\forgeinstaller\\${forgeVersion}`, true);
+        const requestPath = this._useMirror
+            ? `https://maven.minecraftforge.net/net/minecraftforge/forge/${gameVersion}-${forgeVersion}/forge-${gameVersion}-${forgeVersion}-installer.jar`
+            : `${this._mirrorForgeDownload}?mcversion=${gameVersion}&version=${forgeVersion}&category=installer&format=jar`;
 
-            return `${this._rootDir}\\ltmp\\forgeinstaller\\${forgeVersion}`;
-        });
+        return download(requestPath, `${this._rootDir}\\ltmp\\minecraftforge\\${forgeVersion}`, { filename: 'installer.jar' })
+            .then(() => {
+                const filePath = `${this._rootDir}\\ltmp\\minecraftforge\\${forgeVersion}\\installer.jar`;
+                // 解压forge安装包
+                const zip = new AdmZip(filePath);
+                zip.extractAllTo(`${this._rootDir}\\ltmp\\forgeinstaller\\${forgeVersion}`, true);
+                return `${this._rootDir}\\ltmp\\forgeinstaller\\${forgeVersion}`;
+            });
     }
 
     /**
@@ -53,25 +56,43 @@ class LegacyForgeInstaller {
      * @param {string} gap 分割，如/和\\
      */
     _getLibraryPath(name, gap = '/') {
-        let path = '';
+        let pathStr = '';
         if (!name.includes('@')) {
             const [groupID, artifactID, version, classifier] = name.split(':');
-            path = `${gap === '\\' ? '' : '/'}${groupID.split('.').join('/')}/${artifactID}/${version}/${artifactID}-${version}${typeof classifier === 'undefined' ? '' : `-${classifier}`}.jar`;
-        } else { // 名字中带@的需要特殊处理
-            let [groupID, artifactID, version] = name.split(':');
+            const classifierPart = classifier ? `-${classifier}` : '';
+            pathStr = `${gap === '\\' ? '' : '/'}${groupID.split('.').join('/')}/${artifactID}/${version}/${artifactID}-${version}${classifierPart}.jar`;
+        } else {
+            const [groupID, artifactID, versionPart] = name.split(':');
             const format = name.split('@')[1];
-            version = version.split('@')[0];
-            path = `${gap === '\\' ? '' : '/'}${groupID.split('.').join('/')}/${artifactID}/${version}/${artifactID}-${version}.${format}`;
+            const version = versionPart.split('@')[0];
+            pathStr = `${gap === '\\' ? '' : '/'}${groupID.split('.').join('/')}/${artifactID}/${version}/${artifactID}-${version}.${format}`;
         }
-        return path.split('/').join(gap);
+        return pathStr.split('/').join(gap);
     }
 
     _downloadLibrary(url, to, step, stepCount, callback) {
-        download(url, path.dirname(to), { filename: path.basename(to) }).then(() => {
-            callback(true, step, stepCount);
-        }).catch(() => {
-            callback(false, step, stepCount);
-        });
+        download(url, path.dirname(to), { filename: path.basename(to) })
+            .then(() => callback(true, step, stepCount))
+            .catch(() => callback(false, step, stepCount));
+    }
+
+    _shouldDownloadLibrary(library) {
+        const noClientServerReq = typeof library.clientreq === 'undefined' && typeof library.serverreq === 'undefined';
+        return noClientServerReq || library.clientreq === true;
+    }
+
+    _getLibraryDownloadUrl(urlPath) {
+        if (!this._useMirror) {
+            return Promise.resolve(this._maven + urlPath);
+        }
+
+        return axios.head(this._mirrorMaven + urlPath, { validateStatus: () => true })
+            .then((res) => {
+                if (res.status >= 200 && res.status < 300) {
+                    return this._mirrorMaven + urlPath;
+                }
+                return this._maven + urlPath;
+            });
     }
 
     /**
@@ -79,34 +100,23 @@ class LegacyForgeInstaller {
      * @param {string} installProfileJson install_profile.json文件
      * @param {function(boolean, step, stepCount)} callback 回调函数
      */
-    downloadLibraries(installProfileJson, callback = () => { }) {
+    downloadLibraries(installProfileJson, callback = () => {}) {
         const libraries = JSON.parse(installProfileJson).versionInfo.libraries;
-        for (let i = 1; i < libraries.length; i++) { // i设为1，第一项跳过
-            const urlPath = this._getLibraryPath(libraries[i].name);
-            const filePath = `${this._rootDir}\\libraries\\${this._getLibraryPath(libraries[i].name, '\\')}`;
-            if ((typeof libraries[i].clientreq === 'undefined' && typeof libraries[i].serverreq === 'undefined') || libraries[i].clientreq === true) {
-                let url = '';
-                if (this._useMirror) {
-                    axios.head(this._mirrorMaven + urlPath, {
-                        validateStatus: () => { return true; },
-                    }).then((res) => {
-                        if (res.status >= 200 && res.status < 300) {
-                            // 文件存在，使用镜像地址
-                            url = this._mirrorMaven + urlPath;
-                        } else {
-                            // 文件不存在，使用forge的maven
-                            url = this._maven + urlPath;
-                        }
-                        // 下载
-                        this._downloadLibrary(url, filePath, i, libraries.length, callback);
-                    });
-                } else {
-                    // 文件不存在，使用forge的maven
-                    url = this._maven + urlPath;
-                    // 直接下载
-                    this._downloadLibrary(url, filePath, i, libraries.length, callback);
-                }
+
+        for (let i = 1; i < libraries.length; i++) {
+            const library = libraries[i];
+
+            if (!this._shouldDownloadLibrary(library)) {
+                continue;
             }
+
+            const urlPath = this._getLibraryPath(library.name);
+            const filePath = `${this._rootDir}\\libraries\\${this._getLibraryPath(library.name, '\\')}`;
+
+            this._getLibraryDownloadUrl(urlPath)
+                .then((url) => {
+                    this._downloadLibrary(url, filePath, i, libraries.length, callback);
+                });
         }
     }
 
@@ -116,21 +126,15 @@ class LegacyForgeInstaller {
      * @param {string} installProfileJson install_profile.json文件
      */
     moveForge(forgeVersion, installProfileJson) {
-        const gameVersion = JSON.parse(installProfileJson).versionInfo.libraries[0].name.split(':')[2];
-        return new Promise((resolve, reject) => {
-            const from = `${this._rootDir}\\ltmp\\forgeinstaller\\${forgeVersion}\\forge-${gameVersion}-universal.jar`;
-            const to = `${this._rootDir}\\libraries\\${this._getLibraryPath(JSON.parse(installProfileJson).versionInfo.libraries[0].name, '\\')}`;
-            const dirname = path.dirname(to);
-            fs.mkdir(dirname, { recursive: true }, (err) => { // 创建文件夹，防止报错
-                if (err)
-                    return reject(new Error(err));
-                fs.copyFile(from, to, (err) => {
-                    if (err)
-                        return reject(new Error(err));
-                    resolve(true);
-                });
-            });
-        });
+        const installData = JSON.parse(installProfileJson);
+        const gameVersion = installData.versionInfo.libraries[0].name.split(':')[2];
+        const from = `${this._rootDir}\\ltmp\\forgeinstaller\\${forgeVersion}\\forge-${gameVersion}-universal.jar`;
+        const to = `${this._rootDir}\\libraries\\${this._getLibraryPath(installData.versionInfo.libraries[0].name, '\\')}`;
+        const dirname = path.dirname(to);
+
+        return fs.promises.mkdir(dirname, { recursive: true })
+            .then(() => fs.promises.copyFile(from, to))
+            .then(() => true);
     }
 
     /**
@@ -138,28 +142,22 @@ class LegacyForgeInstaller {
      * @param {string} installProfileJson install_profile.json文件
      */
     exportFullJson(installProfileJson) {
-        installProfileJson = JSON.parse(installProfileJson);
-        const libraries = installProfileJson.versionInfo.libraries;
-        const parsedLibraries = [];
-        for (let i = 0; i < libraries.length; i++) {
-            parsedLibraries.push({
-                name: libraries[i].name,
-                downloads: {
-                    artifact: {
-                        path: this._getLibraryPath(libraries[i].name),
-                        // 其它启动器通常习惯写入官方maven地址
-                        url: libraries[i].url === '' ? '' : this._maven + this._getLibraryPath(libraries[i].name),
-                        // sha1和size可不写
-                    },
+        const installData = JSON.parse(installProfileJson);
+        const libraries = installData.versionInfo.libraries;
+
+        const parsedLibraries = libraries.map(library => ({
+            name: library.name,
+            downloads: {
+                artifact: {
+                    path: this._getLibraryPath(library.name),
+                    url: library.url === '' ? '' : this._maven + this._getLibraryPath(library.name),
                 },
-            });
-        }
-        // 拼接libraries，forge在后，minecraft在前
+            },
+        }));
+
         this._json.libraries = [...this._json.libraries, ...parsedLibraries];
-        // 主类名使用forge主类名
-        this._json.mainClsss = installProfileJson.versionInfo.mainClass;
-        // 使用forge的参数
-        this._json.minecraftArguments = installProfileJson.versionInfo.minecraftArguments;
+        this._json.mainClsss = installData.versionInfo.mainClass;
+        this._json.minecraftArguments = installData.versionInfo.minecraftArguments;
 
         return this._json;
     }

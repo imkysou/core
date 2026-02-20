@@ -20,17 +20,9 @@ class FabricInstaller {
      * 获取fabric loader的列表,一般建议选用此列表中的第一个,stable表示是否为正式版
      */
     getFabricLoaderList() {
-        return new Promise((resolve, reject) => {
-            try {
-                axios.get(this._list).then((res) => {
-                    resolve(res.data.loader);
-                }).catch((err) => {
-                    reject(new Error(err));
-                });
-            } catch (err) {
-                reject(new Error(err));
-            }
-        });
+        return axios.get(this._list)
+            .then(res => res.data.loader)
+            .catch(err => Promise.reject(new Error(err)));
     }
 
     /**
@@ -38,21 +30,12 @@ class FabricInstaller {
      * @param {string} loaderVersion
      */
     getFabricLoaderConfigs(loaderVersion) {
-        return new Promise((resolve, reject) => {
-            try {
-                // 国内几乎所有maven源都不提供json地址,暂时用官方源,后续可进行定制更改.
-                axios.get(`${this._fabricMaven}/net/fabricmc/fabric-loader/${loaderVersion}/fabric-loader-${loaderVersion}.json`).then((res) => {
-                    resolve({
-                        libraries: [...res.data.libraries.common, ...res.data.libraries.client],
-                        mainClass: res.data.mainClass.client,
-                    });
-                }).then((err) => {
-                    reject(new Error(err));
-                });
-            } catch (err) {
-                reject(new Error(err));
-            }
-        });
+        return axios.get(`${this._fabricMaven}/net/fabricmc/fabric-loader/${loaderVersion}/fabric-loader-${loaderVersion}.json`)
+            .then(res => ({
+                libraries: [...res.data.libraries.common, ...res.data.libraries.client],
+                mainClass: res.data.mainClass.client,
+            }))
+            .catch(err => Promise.reject(new Error(err)));
     }
 
     /**
@@ -60,9 +43,7 @@ class FabricInstaller {
      * @param {object} fabricLoaderConfigs
      */
     exportFullJson(fabricLoaderConfigs) {
-        // 原版libraries在loader上
         this._json.libraries = [...this._json.libraries, ...fabricLoaderConfigs.libraries];
-        // 按照新的主类名
         this._json.mainClass = fabricLoaderConfigs.mainClass;
         return this._json;
     }
@@ -73,30 +54,27 @@ class FabricInstaller {
      */
     getLibraryDownloadURL(libraryName) {
         const [groupID, artifactID, version, classifier] = libraryName.split(':');
-        const path = `/${groupID.split('.').join('/')}/${artifactID}/${version}/${artifactID}-${version}${typeof classifier === 'string' ? `-${classifier}` : ''}.jar`;
-        let mirror = this._commonMaven; // 默认使用公共镜像maven地址
-        if (groupID === 'net.fabricmc')
-            mirror = this._fabricSpecialMaven; // groupID为fabric时使用bangbang93地址
-        return new Promise((resolve, reject) => {
-            if (this._useMirror) { // 仅在使用镜像时检测是否可用mirror
-                // 检测在mirrorMaven中是否存在
-                axios.head(mirror + path, {
-                    validateStatus: () => { return true; }, // 避免axios因状态码而退出程序
-                }).then((res) => {
-                    if (res.status >= 200 && res.status < 300) {
-                        // 文件存在，返回镜像地址
-                        resolve(mirror + path);
-                    } else {
-                        // 文件不存在，返回fabric官方地址
-                        resolve(this._fabricMaven + path);
-                    }
-                }).then((err) => {
-                    reject(new Error(err));
-                });
-            } else { // 未备案时不使用mirror,直接返回fabric官方地址
-                resolve(this._fabricMaven + path);
-            }
-        });
+        const fileName = `${artifactID}-${version}${classifier ? `-${classifier}` : ''}.jar`;
+        const path = `/${groupID.replace(/\./g, '/')}/${artifactID}/${version}/${fileName}`;
+
+        const getMirrorUrl = () => {
+            if (groupID === 'net.fabricmc')
+                return this._fabricSpecialMaven + path;
+            return this._commonMaven + path;
+        };
+
+        if (!this._useMirror) {
+            return Promise.resolve(this._fabricMaven + path);
+        }
+
+        return axios.head(getMirrorUrl(), { validateStatus: () => true })
+            .then((res) => {
+                if (res.status >= 200 && res.status < 300) {
+                    return getMirrorUrl();
+                }
+                return this._fabricMaven + path;
+            })
+            .catch(() => this._fabricMaven + path);
     }
 
     /**
@@ -104,22 +82,27 @@ class FabricInstaller {
      * @param {object} loaderConfigs 加载器配置文件（无需事先设置mirror源）
      * @param {function(i, msg, state)} callback 第一项为数量，第二项为数据（成功为文件地址失败为错误信息），第三项为布尔状态
      */
-    downloadLibraries(loaderConfigs, callback = () => { }) {
-        for (let i = 0; i < loaderConfigs.libraries.length; i++) {
-            const [groupID, artifactID, version, classifier] = loaderConfigs.libraries[i].name.split(':');
-            this.getLibraryDownloadURL(loaderConfigs.libraries[i].name).then((downloadUrl) => {
-                const downloader = new Downloader(downloadUrl, 3, `${this._rootDir}\\libraries\\${groupID.split('.').join('\\')}\\${artifactID}\\${version}\\${artifactID}-${version}${typeof classifier === 'string' ? `-${classifier}` : ''}.jar`, {
-                    maxRetries: 3,
-                });
-                downloader.download().then((filePath) => {
-                    callback(i, filePath, true);
-                }).catch((error) => {
-                    callback(i, error, false);
-                });
-            }).catch((error) => {
-                callback(i, error, false);
+    downloadLibraries(loaderConfigs, callback = () => {}) {
+        const downloadTasks = loaderConfigs.libraries.map((library, index) => {
+            return this.getLibraryDownloadURL(library.name)
+                .then((downloadUrl) => {
+                    const [groupID, artifactID, version, classifier] = library.name.split(':');
+                    const fileName = `${artifactID}-${version}${classifier ? `-${classifier}` : ''}.jar`;
+                    const filePath = `${this._rootDir}\\libraries\\${groupID.split('.').join('\\')}\\${artifactID}\\${version}\\${fileName}`;
+
+                    const downloader = new Downloader(downloadUrl, 3, filePath, { maxRetries: 3 });
+                    return downloader.download()
+                        .then(filePath => ({ index, result: filePath, success: true }))
+                        .catch(error => ({ index, result: error, success: false }));
+                })
+                .catch(error => ({ index, result: error, success: false }));
+        });
+
+        downloadTasks.forEach((task) => {
+            task.then(({ index, result, success }) => {
+                callback(index, result, success);
             });
-        }
+        });
     }
 }
 

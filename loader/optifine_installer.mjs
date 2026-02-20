@@ -22,7 +22,7 @@ class OptiFineInstaller {
      */
     getOptiFineList() {
         return axios.get(this._optiFineList + this._gameVersion, {
-            validateStatus: () => { return true; },
+            validateStatus: () => true,
         });
     }
 
@@ -32,17 +32,14 @@ class OptiFineInstaller {
      * @param {string} patch
      */
     downloadOptifineAndUnzip(type, patch) {
-        return new Promise((resolve, reject) => {
-            const dirPath = `${this._rootDir}\\ltmp\\minecraftoptifine\\${type}_${patch}`;
-            download(`${this._optiFineDownload}/${type}/${patch}`, dirPath, { filename: `installer.jar` }).then(() => {
+        const dirPath = `${this._rootDir}\\ltmp\\minecraftoptifine\\${type}_${patch}`;
+
+        return download(`${this._optiFineDownload}/${type}/${patch}`, dirPath, { filename: 'installer.jar' })
+            .then(() => {
                 const zip = new AdmZip(`${dirPath}\\installer.jar`);
                 zip.extractAllTo(`${this._rootDir}\\ltmp\\optifineinstaller\\${type}_${patch}`);
-
-                resolve();
-            }).catch((err) => {
-                reject(new Error(err));
-            });
-        });
+            })
+            .catch(err => Promise.reject(new Error(err)));
     }
 
     /**
@@ -52,14 +49,13 @@ class OptiFineInstaller {
      * @returns
      */
     _getLaunchWrapperVersion(type, patch) {
-        // 检测是否存在launchwrapper-of.txt
-        let launchWrapperVersion = '1.12';
         const launchWrapperOfTXT = `${this._rootDir}\\ltmp\\optifineinstaller\\${type}_${patch}\\launchwrapper-of.txt`;
-        const hasLaunchWrapperOfTXT = fs.existsSync(launchWrapperOfTXT);
-        if (hasLaunchWrapperOfTXT) {
-            launchWrapperVersion = fs.readFileSync(launchWrapperOfTXT).toString();
+
+        if (fs.existsSync(launchWrapperOfTXT)) {
+            return fs.readFileSync(launchWrapperOfTXT).toString().trim();
         }
-        return launchWrapperVersion;
+
+        return '1.12';
     }
 
     /**
@@ -68,20 +64,14 @@ class OptiFineInstaller {
      * @param {string} patch
      */
     extractLaunchWrapper(type, patch) {
-        return new Promise((resolve, reject) => {
-            const launchWrapperVersion = this._getLaunchWrapperVersion(type, patch);
-            const to = `${this._rootDir}\\libraries\\optifine\\launchwrapper-of\\${launchWrapperVersion}\\launchwrapper-of-${launchWrapperVersion}.jar`;
-            const from = `${this._rootDir}\\ltmp\\optifineinstaller\\${type}_${patch}\\launchwrapper-of-${launchWrapperVersion}.jar`;
-            fs.mkdir(path.dirname(to), { recursive: true }, (err) => {
-                if (err)
-                    return reject(new Error(err));
-                fs.copyFile(from, to, (err2) => {
-                    if (err2)
-                        return reject(new Error(err2));
-                    resolve(true);
-                });
-            });
-        });
+        const launchWrapperVersion = this._getLaunchWrapperVersion(type, patch);
+        const to = `${this._rootDir}\\libraries\\optifine\\launchwrapper-of\\${launchWrapperVersion}\\launchwrapper-of-${launchWrapperVersion}.jar`;
+        const from = `${this._rootDir}\\ltmp\\optifineinstaller\\${type}_${patch}\\launchwrapper-of-${launchWrapperVersion}.jar`;
+
+        return fs.promises.mkdir(path.dirname(to), { recursive: true })
+            .then(() => fs.promises.copyFile(from, to))
+            .then(() => true)
+            .catch(err => Promise.reject(new Error(err)));
     }
 
     /**
@@ -92,25 +82,22 @@ class OptiFineInstaller {
      * @param {string} gameName
      */
     execInstaller(type, patch, javaPath, gameName) {
-        return new Promise((resolve, reject) => {
-            const optiFineJar = `${this._rootDir}\\ltmp\\minecraftoptifine\\${type}_${patch}\\installer.jar`;
-            const gameJar = `${this._rootDir}\\versions\\${gameName}\\${gameName}.jar`;
-            const outputJar = `${this._rootDir}\\libraries\\optifine\\OptiFine\\${this._gameVersion}_${type}_${patch}\\OptiFine-${this._gameVersion}_${type}_${patch}.jar`;
-            const command = `${javaPath} -cp "${optiFineJar}" optifine.Patcher "${gameJar}" "${optiFineJar}" "${outputJar}"`;
-            const outputDirname = path.dirname(outputJar);
-            fs.mkdir(outputDirname, { recursive: true }, (err) => {
-                if (err)
-                    return reject(new Error(err));
-                // 执行patch
+        const optiFineJar = `${this._rootDir}\\ltmp\\minecraftoptifine\\${type}_${patch}\\installer.jar`;
+        const gameJar = `${this._rootDir}\\versions\\${gameName}\\${gameName}.jar`;
+        const outputJar = `${this._rootDir}\\libraries\\optifine\\OptiFine\\${this._gameVersion}_${type}_${patch}\\OptiFine-${this._gameVersion}_${type}_${patch}.jar`;
+        const command = `${javaPath} -cp "${optiFineJar}" optifine.Patcher "${gameJar}" "${optiFineJar}" "${outputJar}"`;
+        const outputDirname = path.dirname(outputJar);
+
+        return fs.promises.mkdir(outputDirname, { recursive: true })
+            .then(() => new Promise((resolve, reject) => {
                 exec(command, (error, stdout, stderr) => {
                     if (error)
                         return reject(new Error(error));
                     if (stderr)
                         return reject(new Error(stderr));
-                    return resolve(stdout);
+                    resolve(stdout);
                 });
-            });
-        });
+            }));
     }
 
     /**
@@ -119,11 +106,15 @@ class OptiFineInstaller {
      * @param {string} patch
      */
     getJson(type, patch) {
-        const launchWrapperVersion = this._getLaunchWrapperVersion();
+        const launchWrapperVersion = this._getLaunchWrapperVersion(type, patch);
+        const isLegacyLaunchWrapper = launchWrapperVersion === '1.12';
+
         return {
             libraries: [
                 {
-                    name: launchWrapperVersion === '1.12' ? 'net.minecraft:launchwrapper:1.12' : `optifine:launchwrapper-of:${launchWrapperVersion}`,
+                    name: isLegacyLaunchWrapper
+                        ? 'net.minecraft:launchwrapper:1.12'
+                        : `optifine:launchwrapper-of:${launchWrapperVersion}`,
                 },
                 {
                     name: `optifine:OptiFine:${this._gameVersion}_${type}_${patch}`,

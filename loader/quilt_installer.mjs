@@ -10,7 +10,7 @@ class QuiltInstaller {
         // 此处定义_useMirror用于确定下载fabric包时是否采用国内源
         this._useMirror = mirror;
         // 初始一个fabricInstaller对象,可复用其getLibraryDownloadURL获取fabric包下载地址
-        this._fabricInstaller = new FabricInstaller(gameJson, mirror); // 传递mirror,保持一致性
+        this._fabricInstaller = new FabricInstaller(rootDir, gameJson, mirror); // 传递mirror,保持一致性
         // quilt maven源
         this._quiltMaven = 'https://maven.quiltmc.org/repository/release';
         // 因为bangbang93维护,无论mirror为何都只使用quiltmc-meta的数据而非bangbang93镜像源
@@ -21,39 +21,22 @@ class QuiltInstaller {
      * 获取quilt loader的列表,一般建议选用此列表中的第一个,stable表示是否为正式版
      */
     getQuiltLoaderList() {
-        return new Promise((resolve, reject) => {
-            try {
-                axios.get(this._list).then((res) => {
-                    resolve(res.data.loader);
-                }).catch((err) => {
-                    reject(new Error(err));
-                });
-            } catch (err) {
-                reject(new Error(err));
-            }
-        });
+        return axios.get(this._list)
+            .then(res => res.data.loader)
+            .catch(err => Promise.reject(new Error(err)));
     }
 
     /**
-     * 获取fabric loader的配置,可使用exportFullJson与原版json结合
+     * 获取quilt loader的配置,可使用exportFullJson与原版json结合
      * @param {string} loaderVersion
      */
     getQuiltLoaderConfigs(loaderVersion) {
-        return new Promise((resolve, reject) => {
-            try {
-                // quilt的maven源较快,可以直接用quilt的maven源
-                axios.get(`${this._quiltMaven}/org/quiltmc/quilt-loader/${loaderVersion}/quilt-loader-${loaderVersion}.json`).then((res) => {
-                    resolve({
-                        libraries: [...res.data.libraries.common, ...res.data.libraries.client],
-                        mainClass: res.data.mainClass.client,
-                    });
-                }).then((err) => {
-                    reject(new Error(err));
-                });
-            } catch (err) {
-                reject(new Error(err));
-            }
-        });
+        return axios.get(`${this._quiltMaven}/org/quiltmc/quilt-loader/${loaderVersion}/quilt-loader-${loaderVersion}.json`)
+            .then(res => ({
+                libraries: [...res.data.libraries.common, ...res.data.libraries.client],
+                mainClass: res.data.mainClass.client,
+            }))
+            .catch(err => Promise.reject(new Error(err)));
     }
 
     /**
@@ -74,13 +57,15 @@ class QuiltInstaller {
      */
     getLibraryDownloadURL(libraryName) {
         const [groupID, artifactID, version, classifier] = libraryName.split(':');
+
         if (groupID !== 'org.quiltmc') {
-            return this._fabricInstaller.getLibraryDownloadURL(libraryName); // 该函数返回的也是一个Promise
+            return this._fabricInstaller.getLibraryDownloadURL(libraryName);
         }
-        const path = `/${groupID.split('.').join('/')}/${artifactID}/${version}/${artifactID}-${version}${typeof classifier === 'string' ? `-${classifier}` : ''}.jar`;
-        return new Promise((resolve) => {
-            resolve(this._quiltMaven + path); // 立即返回一个promise,保持所有情况下返回数据类型的一致性
-        });
+
+        const fileName = `${artifactID}-${version}${classifier ? `-${classifier}` : ''}.jar`;
+        const path = `/${groupID.replace(/\./g, '/')}/${artifactID}/${version}/${fileName}`;
+
+        return Promise.resolve(this._quiltMaven + path);
     }
 
     /**
@@ -88,22 +73,28 @@ class QuiltInstaller {
      * @param {object} loaderConfigs 加载器配置文件（无需事先设置mirror源）
      * @param {function(i, msg, state)} callback 第一项为数量，第二项为数据（成功为文件地址失败为错误信息），第三项为布尔状态
      */
-    downloadLibraries(loaderConfigs, callback = () => { }) {
-        for (let i = 0; i < loaderConfigs.libraries.length; i++) {
-            const [groupID, artifactID, version, classifier] = loaderConfigs.libraries[i].name.split(':');
-            this.getLibraryDownloadURL(loaderConfigs.libraries[i].name).then((downloadUrl) => {
-                const downloader = new Downloader(downloadUrl, 3, `${this._rootDir}\\libraries\\${groupID.split('.').join('\\')}\\${artifactID}\\${version}\\${artifactID}-${version}${typeof classifier === 'string' ? `-${classifier}` : ''}.jar`, {
-                    maxRetries: 3,
-                });
-                downloader.download().then((filePath) => {
-                    callback(i, filePath, true);
-                }).catch((error) => {
-                    callback(i, error, false);
-                });
-            }).catch((error) => {
-                callback(i, error, false);
+    downloadLibraries(loaderConfigs, callback = () => {}) {
+        const downloadTasks = loaderConfigs.libraries.map((library, index) => {
+            const [groupID, artifactID, version, classifier] = library.name.split(':');
+
+            return this.getLibraryDownloadURL(library.name)
+                .then((downloadUrl) => {
+                    const fileName = `${artifactID}-${version}${classifier ? `-${classifier}` : ''}.jar`;
+                    const filePath = `${this._rootDir}\\libraries\\${groupID.split('.').join('\\')}\\${artifactID}\\${version}\\${fileName}`;
+
+                    const downloader = new Downloader(downloadUrl, 3, filePath, { maxRetries: 3 });
+                    return downloader.download()
+                        .then(filePath => ({ index, result: filePath, success: true }))
+                        .catch(error => ({ index, result: error, success: false }));
+                })
+                .catch(error => ({ index, result: error, success: false }));
+        });
+
+        downloadTasks.forEach((task) => {
+            task.then(({ index, result, success }) => {
+                callback(index, result, success);
             });
-        }
+        });
     }
 }
 
